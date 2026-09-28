@@ -4,7 +4,6 @@ const esbuild = require("esbuild");
 const { sassPlugin } = require("esbuild-sass-plugin");
 const sveltePlugin = require("esbuild-svelte");
 const sveltePreprocess = require("svelte-preprocess");
-const package = require("./package.json");
 
 const args = plsParseArgs(process.argv.slice(2));
 
@@ -94,20 +93,31 @@ const config = {
   }
 })();
 
+/** Derleme zamanından artan sürüm — userscript yöneticileri güncellemeyi fark etsin */
+function buildVersion() {
+  const d = new Date();
+  const hhmm = String(d.getHours()).padStart(2, "0") + String(d.getMinutes()).padStart(2, "0");
+  return `${d.getFullYear()}.${d.getMonth() + 1}.${d.getDate()}.${Number(hhmm)}`;
+}
+
 function appendHead() {
   const outPath = args.get("outfile");
   let content = fs.readFileSync(outPath, "utf8");
+  const extra = [
+    args.has("runAt") ? `// @run-at      ${args.get("runAt")}` : null,
+    args.has("noframes") ? `// @noframes` : null,
+  ].filter(Boolean).join("\n");
   content = `// ==UserScript==
-// @name        ${args.get("name")} 
+// @name        ${args.get("name")}
 // @namespace   ${args.get("namespace")}
-${args.has('match') ? `// @match       ${args.get('match').split(",").map(i => i.trim()).join("\n// @match       ")}` : ''}
+${args.has('match') ? `// @match       ${args.get('match').split(",").map(i => i.trim()).join("\n// @match       ")}` : ''}${extra ? "\n" + extra : ""}
 // @grant       GM_getValue
 // @grant       GM_setValue
 // @grant       GM_xmlhttpRequest
 // @grant       GM_webRequest
 // @grant       unsafeWindow
 // @connect     *
-// @version     ${package.version}
+// @version     ${buildVersion()}
 // @author      TheArmagan
 // @license     GPL-3.0-only
 // @description ${new Date().toISOString()}

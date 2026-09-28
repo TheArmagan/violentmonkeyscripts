@@ -1,4 +1,4 @@
-/* Web Audio grafiği — mikrofon ve <audio> kaynaklarını yönetir.
+/* Web Audio grafiği — mikrofon, sekme/sistem sesi ve <audio> kaynaklarını yönetir.
  *
  * Önemli: bir media element için createMediaElementSource yalnızca BİR kez
  * çağrılabilir; ikinci çağrı InvalidStateError fırlatır ve sesi tamamen keser.
@@ -39,9 +39,12 @@ export class AudioGraph {
     this.stream = null;
     /** @type {AudioNode|null} */
     this.source = null;
-    /** @type {'mic'|'element'|null} */
+    /** @type {'mic'|'display'|'element'|null} */
     this.mode = null;
     this.element = null;
+    /** Yayın kaynağı kendiliğinden bittiğinde (ör. "Paylaşımı durdur") çağrılır */
+    this.onEnded = null;
+    this._onTrackEnded = () => this.onEnded?.();
   }
 
   get sampleRate() {
@@ -80,6 +83,43 @@ export class AudioGraph {
     return true;
   }
 
+  /**
+   * Başka bir sekmenin ya da sistemin sesini yakalar (ekran paylaşımı üzerinden).
+   * Tarayıcı video istemeden ses paylaşımına izin vermediği için video da istenir
+   * ve hemen durdurulur; yalnızca ses izi analize bağlanır.
+   */
+  async startDisplay() {
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      throw new Error("Screen/tab audio capture is not supported in this browser");
+    }
+    const ctx = getContext();
+    await resumeContext();
+    const stream = await navigator.mediaDevices.getDisplayMedia({
+      audio: {
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false,
+      },
+      video: true,
+    });
+    const audioTracks = stream.getAudioTracks();
+    if (!audioTracks.length) {
+      stream.getTracks().forEach((t) => t.stop());
+      const err = new Error("No audio was shared — tick “Share tab audio”");
+      err.name = "NoAudioTrack";
+      throw err;
+    }
+    stream.getVideoTracks().forEach((t) => t.stop());
+
+    this.stream = new MediaStream(audioTracks);
+    for (const t of audioTracks) t.addEventListener("ended", this._onTrackEnded);
+    this.analyser = this._makeAnalyser(ctx);
+    this.source = ctx.createMediaStreamSource(this.stream);
+    this.source.connect(this.analyser);
+    this.mode = "display";
+    return true;
+  }
+
   /** Bir <audio> elementini analize bağlar; ses hoparlörden çalmaya devam eder */
   async startElement(audioEl) {
     const ctx = getContext();
@@ -103,10 +143,14 @@ export class AudioGraph {
     if (this.source && this.analyser) {
       try { this.source.disconnect(this.analyser); } catch { }
     }
-    if (this.mode === "mic") {
+    if (this.mode === "mic" || this.mode === "display") {
       try { this.source?.disconnect(); } catch { }
-      this.stream?.getTracks().forEach((t) => t.stop());
+      this.stream?.getTracks().forEach((t) => {
+        t.removeEventListener("ended", this._onTrackEnded);
+        t.stop();
+      });
     }
+    // Element modunda duraklatma uygulamanın işidir; burada yalnızca analiz kesilir.
     this.stream = null;
     this.source = null;
     this.analyser = null;

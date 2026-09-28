@@ -22,6 +22,11 @@ export class ImagePool {
     /** @type {string[]} */
     this.list = [];
     this.onChange = null;
+    /** clear() sonrası çağrılır — uygulama kayan şeritleri vb. sıfırlar */
+    this.onClear = null;
+    /** Açıkken yeni görseller bulununca kuyruğun ilerisi önceden indirilir.
+     * Kullanıcı paneli açmadan hiçbir şey indirilmesin diye varsayılan kapalı. */
+    this.warmEnabled = false;
 
     this._queue = [];
     this._scrollQueue = [];
@@ -38,18 +43,29 @@ export class ImagePool {
     return this.list.length;
   }
 
+  get active() {
+    return !!this._io;
+  }
+
+  /** Gözlemcileri kurar ve tarar; tekrar çağrılması zararsızdır */
   start() {
+    if (this._destroyed || this._io) return;
     this._setupIntersection();
     this._setupMutation();
     this.scan(true);
   }
 
-  destroy() {
-    this._destroyed = true;
+  /** Gözlemcileri söker ama toplanan listeyi korur (sonra start() ile devam) */
+  stop() {
     this._io?.disconnect();
     this._mo?.disconnect();
     this._io = null;
     this._mo = null;
+  }
+
+  destroy() {
+    this._destroyed = true;
+    this.stop();
   }
 
   /* ---------------------------------------------------------------- */
@@ -85,9 +101,17 @@ export class ImagePool {
       for (const m of mutations) {
         for (const node of m.addedNodes) {
           if (node.nodeType !== 1) continue;
-          if (node.closest?.(SKIP_SELECTOR)) continue;
-          if (node.tagName === "IMG") this._observe(node);
-          else if (node.childElementCount) node.querySelectorAll("img").forEach((img) => this._observe(img));
+          if (node.tagName === "IMG") {
+            this._observe(node);
+            continue;
+          }
+          if (!node.childElementCount) continue;
+          // Canlı koleksiyon — querySelectorAll gibi statik liste kopyalamaz
+          const imgs = node.getElementsByTagName("img");
+          if (!imgs.length) continue;
+          // closest() yalnızca içinde görsel olan düğümler için, alt görsellere tekrar sorulmaz
+          if (node.closest(SKIP_SELECTOR)) continue;
+          for (let i = 0; i < imgs.length; i++) this._observe(imgs[i], true);
         }
       }
     });
@@ -98,8 +122,10 @@ export class ImagePool {
     root.querySelectorAll?.("img").forEach((img) => this._observe(img));
   }
 
-  _observe(img) {
-    if (!this._io || img.closest(SKIP_SELECTOR)) return;
+  /** @param {boolean} [checked] üst düğüm SKIP_SELECTOR için zaten kontrol edildiyse */
+  _observe(img, checked = false) {
+    if (!this._io) return;
+    if (!checked && img.closest(SKIP_SELECTOR)) return;
     try {
       this._io.observe(img);
     } catch { }
@@ -201,7 +227,7 @@ export class ImagePool {
 
   _notify() {
     // Sıradaki seçimleri arka planda indirmeye başla (ilk beat'te boş kalmasın)
-    this._warm("_queue");
+    if (this.warmEnabled) this._warm("_queue");
     this.onChange?.(this.list.length);
   }
 
@@ -212,7 +238,9 @@ export class ImagePool {
     this._scrollQueue.length = 0;
     this._cursors._queue = 0;
     this._cursors._scrollQueue = 0;
+    this.cache.clear();
     this.onChange?.(0);
+    this.onClear?.();
     this.scan(true);
   }
 
@@ -268,23 +296,29 @@ export class ImagePool {
   takeReady(count) {
     if (!this.list.length) return [];
     const picked = [];
-    const fallback = [];
+    const putBack = [];
     const wanted = Math.min(count, this.list.length);
     const candidates = this._dequeue("_queue", Math.max(wanted * 3, wanted + 6));
 
     for (const src of candidates) {
+      // Seçim dolduysa kalan adaylara dokunmadan sıraya geri koy
+      if (picked.length >= wanted) {
+        putBack.push(src);
+        continue;
+      }
       if (this.cache.entries.get(src)?.state === "error") {
         this._drop(src); // indirilemeyen görsel havuzda birikmesin
         continue;
       }
+      // ready() hazır değilse indirmeyi de başlatır
       const entry = this.cache.ready(src);
-      if (entry) {
-        if (picked.length < wanted) picked.push(entry);
-      } else if (fallback.length < wanted) {
-        fallback.push(src);
-      }
-      if (picked.length >= wanted) break;
+      if (entry) picked.push(entry);
+      else putBack.push(src);
     }
+    // Kullanılmayan adaylar kaybolmasın: sıranın başına, aynı düzende geri döner.
+    // (Eskiden atılıyordu; pencerenin ~2/3'ü hiç gösterilmeden geçiyordu.)
+    if (putBack.length) this._queue.unshift(...putBack);
+
     // Kuyruktan yeterince hazır görsel çıkmadıysa, önbellekte çözülmüş duran
     // herhangi bir görselle tamamla: beat'i boş geçmektense sırayı bozmak yeğdir.
     if (picked.length < wanted) {
@@ -292,8 +326,6 @@ export class ImagePool {
       for (const e of this.cache.decoded(wanted - picked.length, have)) picked.push(e);
     }
 
-    // Hazır görsel yetmediyse bir sonraki beat'e hazır olsunlar diye indirmeyi tetikle
-    this.cache.preload(fallback);
     this._warm("_queue");
     return picked;
   }

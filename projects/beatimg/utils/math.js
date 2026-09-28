@@ -2,7 +2,6 @@
 
 export const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 export const lerp = (a, b, t) => a + (b - a) * t;
-export const norm = (v, a, b) => (b === a ? 0 : (v - a) / (b - a));
 
 export function rand(a = 1, b) {
   return b === undefined ? Math.random() * a : a + Math.random() * (b - a);
@@ -54,19 +53,12 @@ export function median(values) {
 }
 
 export const ease = {
-  linear: (p) => p,
   outCubic: (p) => 1 - Math.pow(1 - p, 3),
   outQuint: (p) => 1 - Math.pow(1 - p, 5),
   outExpo: (p) => (p >= 1 ? 1 : 1 - Math.pow(2, -10 * p)),
-  inCubic: (p) => p * p * p,
-  inOutCubic: (p) => (p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2),
   outBack: (p, s = 1.9) => 1 + (s + 1) * Math.pow(p - 1, 3) + s * Math.pow(p - 1, 2),
   outElastic: (p) => {
     if (p <= 0 || p >= 1) return p;
     return Math.pow(2, -9 * p) * Math.sin((p * 10 - 0.75) * ((2 * Math.PI) / 3)) + 1;
   },
-  steps: (n) => (p) => Math.min(1, Math.floor(p * n) / (n - 1 || 1)),
 };
-
-/** 0 → 1 → 0 tepe eğrisi */
-export const spike = (p, sharp = 2) => Math.pow(Math.sin(Math.PI * clamp(p, 0, 1)), sharp);

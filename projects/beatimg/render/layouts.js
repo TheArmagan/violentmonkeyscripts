@@ -81,6 +81,7 @@ const CANDIDATES = [
   (n) => (n >= 4 ? grid(n, 2) : null),
   (n) => (n >= 5 ? grid(n, 3) : null),
   (n) => (n >= 7 ? grid(n, 4) : null),
+  (n) => (n >= 10 ? grid(n, 5) : null),
   (n) => centerCorners(n),
   (n) => (n >= 2 ? mosaic(n) : null),
   (n) => (n >= 3 ? mosaic(n) : null),
@@ -110,9 +111,9 @@ export function layoutFor(n, view) {
   }));
 }
 
-/** Sahnedeki görsel sayısını beat türü ve şiddetine göre seçer */
+/** Sahnedeki görsel sayısını beat türü, şiddeti ve üst sınıra göre seçer */
 export function sceneCount(type, strength, max) {
-  const base = { bass: 3, mid: 4, high: 5 }[type] ?? 3;
-  const n = base + randInt(-1, 1) + (strength > 0.75 ? 1 : 0);
+  const frac = { bass: 0.65, mid: 0.85, high: 1, tick: 0.5 }[type] ?? 0.65;
+  const n = Math.round(max * frac) + randInt(-1, 1) + (strength > 0.75 ? 1 : 0);
   return Math.max(1, Math.min(max, n));
 }

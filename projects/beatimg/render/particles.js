@@ -1,41 +1,66 @@
 /* Basit parçacık sistemi — beat anında kıvılcım / şok dalgası.
- * Sabit boyutlu havuz kullanır, çalışma sırasında bellek ayırmaz.
+ *
+ * Sabit boyutlu havuz kullanır, çalışma sırasında bellek ayırmaz. Canlı
+ * parçacıklar ayrı bir listede tutulur (320 yuvanın tamamı her karede
+ * dolaşılmaz) ve renk dizesi parçacık doğarken bir kez atanır; saydamlık
+ * globalAlpha ile verilir. Eskiden her parçacık için her karede yeni bir
+ * `rgba(...)` dizesi üretilip ayrıştırılıyordu.
  */
 
 import { clamp, rand } from "../utils/math.js";
 
 const MAX = 320;
+const MAX_RINGS = 6;
+
+/** rgb dizisi → css renk dizesi (dizi başına bir kez) */
+const cssCache = new WeakMap();
+function css(rgb) {
+  let s = cssCache.get(rgb);
+  if (!s) {
+    s = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
+    cssCache.set(rgb, s);
+  }
+  return s;
+}
 
 export class Particles {
   constructor() {
-    this.items = new Array(MAX).fill(null).map(() => ({
-      alive: false, x: 0, y: 0, vx: 0, vy: 0, life: 0, max: 1, size: 1, r: 255, g: 255, b: 255, drag: 0.9,
-    }));
-    this.cursor = 0;
+    this.free = [];
+    for (let i = 0; i < MAX; i++) {
+      this.free.push({ x: 0, y: 0, vx: 0, vy: 0, life: 0, max: 1, size: 1, color: "#fff", drag: 0.9 });
+    }
+    /** Canlı parçacıklar — sırası önemli değil (swap-remove) */
+    this.live = [];
     this.rings = [];
+    for (let i = 0; i < MAX_RINGS; i++) this.rings.push({ alive: false, x: 0, y: 0, r: 0, vr: 0, life: 0, max: 1, color: "#fff" });
+    this._ringCursor = 0;
+    this.ringCount = 0;
     this.enabled = true;
   }
 
+  get busy() {
+    return this.live.length > 0 || this.ringCount > 0;
+  }
+
   _spawn() {
-    for (let i = 0; i < MAX; i++) {
-      const p = this.items[(this.cursor + i) % MAX];
-      if (!p.alive) {
-        this.cursor = (this.cursor + i + 1) % MAX;
-        return p;
-      }
+    if (this.free.length) {
+      const p = this.free.pop();
+      this.live.push(p);
+      return p;
     }
-    return this.items[(this.cursor = (this.cursor + 1) % MAX)];
+    // Havuz dolu: rastgele bir canlıyı yeniden kullan
+    return this.live[(Math.random() * this.live.length) | 0];
   }
 
   /** Merkezden dışa kıvılcım patlaması */
   burst(x, y, rgb, strength, quality = 2) {
     if (!this.enabled) return;
-    const n = Math.round(clamp(strength, 0.2, 1) * (quality > 1 ? 46 : 18));
+    const color = css(rgb);
+    const n = Math.round(clamp(strength, 0.2, 1.5) * (quality > 1 ? 46 : 18));
     for (let i = 0; i < n; i++) {
       const p = this._spawn();
       const a = rand(0, Math.PI * 2);
       const sp = rand(140, 620) * (0.55 + strength);
-      p.alive = true;
       p.x = x;
       p.y = y;
       p.vx = Math.cos(a) * sp;
@@ -44,19 +69,32 @@ export class Particles {
       p.life = p.max;
       p.size = rand(1.2, 3.4);
       p.drag = rand(0.86, 0.94);
-      p.r = rgb[0];
-      p.g = rgb[1];
-      p.b = rgb[2];
+      p.color = color;
     }
-    this.rings.push({ x, y, r: 10, vr: 900 * (0.5 + strength), life: 0.45, max: 0.45, rgb });
-    if (this.rings.length > 6) this.rings.shift();
+    const r = this.rings[this._ringCursor];
+    this._ringCursor = (this._ringCursor + 1) % MAX_RINGS;
+    if (!r.alive) this.ringCount++;
+    r.alive = true;
+    r.x = x;
+    r.y = y;
+    r.r = 10;
+    r.vr = 900 * (0.5 + strength);
+    r.life = r.max = 0.45;
+    r.color = color;
   }
 
   update(dt) {
-    for (const p of this.items) {
-      if (!p.alive) continue;
+    const live = this.live;
+    const k = Math.pow(0.9, dt * 60);
+    for (let i = live.length - 1; i >= 0; i--) {
+      const p = live[i];
       p.life -= dt;
-      if (p.life <= 0) { p.alive = false; continue; }
+      if (p.life <= 0) {
+        live[i] = live[live.length - 1];
+        live.pop();
+        this.free.push(p);
+        continue;
+      }
       const d = Math.pow(p.drag, dt * 60);
       p.vx *= d;
       p.vy *= d;
@@ -65,31 +103,38 @@ export class Particles {
       p.y += p.vy * dt;
     }
     for (const r of this.rings) {
+      if (!r.alive) continue;
       r.life -= dt;
+      if (r.life <= 0) {
+        r.alive = false;
+        this.ringCount--;
+        continue;
+      }
       r.r += r.vr * dt;
-      r.vr *= Math.pow(0.9, dt * 60);
+      r.vr *= k;
     }
-    this.rings = this.rings.filter((r) => r.life > 0);
   }
 
   draw(ctx) {
-    if (!this.enabled) return;
+    if (!this.enabled || !this.busy) return;
     ctx.save();
     ctx.globalCompositeOperation = "lighter";
 
     for (const r of this.rings) {
+      if (!r.alive) continue;
       const a = clamp(r.life / r.max, 0, 1);
-      ctx.strokeStyle = `rgba(${r.rgb[0]},${r.rgb[1]},${r.rgb[2]},${a * 0.5})`;
+      ctx.globalAlpha = a * 0.5;
+      ctx.strokeStyle = r.color;
       ctx.lineWidth = 2 + a * 6;
       ctx.beginPath();
       ctx.arc(r.x, r.y, r.r, 0, Math.PI * 2);
       ctx.stroke();
     }
 
-    for (const p of this.items) {
-      if (!p.alive) continue;
+    for (const p of this.live) {
       const a = clamp(p.life / p.max, 0, 1);
-      ctx.fillStyle = `rgba(${p.r},${p.g},${p.b},${a})`;
+      ctx.globalAlpha = a;
+      ctx.fillStyle = p.color;
       const s = p.size * (0.4 + a);
       ctx.fillRect(p.x - s / 2, p.y - s / 2, s, s);
     }
@@ -97,7 +142,9 @@ export class Particles {
   }
 
   clear() {
-    for (const p of this.items) p.alive = false;
-    this.rings.length = 0;
+    for (const p of this.live) this.free.push(p);
+    this.live.length = 0;
+    for (const r of this.rings) r.alive = false;
+    this.ringCount = 0;
   }
 }

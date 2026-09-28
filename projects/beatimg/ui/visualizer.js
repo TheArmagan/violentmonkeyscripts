@@ -1,10 +1,23 @@
 /* Panel içindeki spektrum görselleştirici.
  * Yalnızca panel açıkken çizilir; kapalıyken hiç iş yapılmaz.
+ * Renkler önceden hesaplanır (her karede 96 hsl dizesi üretilmez) ve boyut
+ * her karede layout okunarak değil, açılışta / yeniden boyutlanınca alınır.
  */
 
 import { clamp } from "../utils/math.js";
 
 const BARS = 48;
+const SHADES = 8; // parlaklık kademesi
+
+const BAR_COLORS = [];
+const PEAK_COLORS = [];
+for (let i = 0; i < BARS; i++) {
+  const hue = Math.round(265 - (i / BARS) * 190);
+  const row = [];
+  for (let k = 0; k < SHADES; k++) row.push(`hsl(${hue}, 88%, ${Math.round(48 + (k / (SHADES - 1)) * 22)}%)`);
+  BAR_COLORS.push(row);
+  PEAK_COLORS.push(`hsla(${hue}, 95%, 78%, 0.85)`);
+}
 
 export class Visualizer {
   /** @param {HTMLCanvasElement} canvas */
@@ -15,6 +28,8 @@ export class Visualizer {
     this.peaks = new Float32Array(BARS);
     this.enabled = false;
     this._sized = false;
+    this._onResize = () => (this._sized = false);
+    window.addEventListener("resize", this._onResize, { passive: true });
   }
 
   _size() {
@@ -33,6 +48,11 @@ export class Visualizer {
     this._sized = true;
   }
 
+  /** Panel açılınca boyutu yeniden ölç */
+  invalidate() {
+    this._sized = false;
+  }
+
   clear() {
     if (!this._sized) this._size();
     this.ctx.clearRect(0, 0, this.w, this.h);
@@ -46,7 +66,7 @@ export class Visualizer {
    */
   draw(spectrum, dt) {
     if (!this.enabled || !spectrum) return;
-    if (!this._sized || this.canvas.clientWidth !== this.w) this._size();
+    if (!this._sized) this._size();
     const { ctx, w, h } = this;
     ctx.clearRect(0, 0, w, h);
 
@@ -62,17 +82,20 @@ export class Visualizer {
       for (let j = lo; j < hi; j++) sum += spectrum[j];
       const v = sum / (hi - lo) / 255;
 
-      this.values[i] = Math.max(v, this.values[i] - decay * 0.9);
-      this.peaks[i] = Math.max(this.values[i], this.peaks[i] - decay * 0.35);
+      const val = (this.values[i] = Math.max(v, this.values[i] - decay * 0.9));
+      this.peaks[i] = Math.max(val, this.peaks[i] - decay * 0.35);
 
-      const bh = Math.max(1, this.values[i] * h);
-      const hue = 265 - (i / BARS) * 190;
-      ctx.fillStyle = `hsl(${hue}, 88%, ${48 + this.values[i] * 22}%)`;
+      const bh = Math.max(1, val * h);
+      ctx.fillStyle = BAR_COLORS[i][Math.min(SHADES - 1, (val * SHADES) | 0)];
       ctx.fillRect(i * barW + 0.5, h - bh, barW - 1.2, bh);
 
       const ph = this.peaks[i] * h;
-      ctx.fillStyle = `hsla(${hue}, 95%, 78%, 0.85)`;
+      ctx.fillStyle = PEAK_COLORS[i];
       ctx.fillRect(i * barW + 0.5, h - ph - 1.5, barW - 1.2, 1.5);
     }
+  }
+
+  destroy() {
+    window.removeEventListener("resize", this._onResize);
   }
 }

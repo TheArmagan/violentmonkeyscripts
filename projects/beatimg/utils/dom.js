@@ -13,17 +13,6 @@ export function on(target, type, handler, opts) {
   return () => target.removeEventListener(type, handler, opts);
 }
 
-/** Fonksiyonu wait ms boyunca erteler; art arda çağrılarda sıfırlanır */
-export function debounce(fn, wait) {
-  let t = null;
-  const wrapped = (...args) => {
-    clearTimeout(t);
-    t = setTimeout(() => fn(...args), wait);
-  };
-  wrapped.cancel = () => clearTimeout(t);
-  return wrapped;
-}
-
 /** Boşta kalınca çalıştır — desteklenmiyorsa setTimeout'a düşer */
 export function idle(fn, timeout = 1000) {
   if (typeof requestIdleCallback === "function") return requestIdleCallback(fn, { timeout });

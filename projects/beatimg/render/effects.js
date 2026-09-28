@@ -6,7 +6,7 @@
  * yorumlar. Böylece yeni efekt eklemek tek bir saf fonksiyon yazmaktan ibarettir.
  */
 
-import { clamp, ease, lerp, pick, rand, spike } from "../utils/math.js";
+import { clamp, ease, lerp, pick } from "../utils/math.js";
 
 const dirOf = (i) => (i % 2 === 0 ? 1 : -1);
 
@@ -245,10 +245,35 @@ export const EFFECTS = [
   },
 ];
 
+/** Görselin rastgele bir bölgesine dalıp geri çıkar — derinlik ayardan gelir */
+export const ZOOM_PUNCH = {
+  name: "zoomPunch", bands: [], stagger: 0.02,
+  transform: (p, s, e) => {
+    const depth = Math.max(1.2, e.zoomPunch || 2.5);
+    // İlk %10'da hızla içeri, sonra yumuşakça dışarı
+    const z = p < 0.1
+      ? lerp(1, depth, ease.outCubic(p / 0.1))
+      : lerp(depth, 1, ease.outCubic((p - 0.1) / 0.9));
+    const kick = Math.max(0, 1 - p * 5);
+    return {
+      crop: z, cropX: s.fx, cropY: s.fy,
+      sx: 1 + kick * 0.06, sy: 1 + kick * 0.06,
+      glow: 0.35 * kick, rgbSplit: 12 * kick * e.intensity,
+    };
+  },
+};
+
 const BY_BAND = { bass: [], mid: [], high: [] };
 for (const fx of EFFECTS) for (const b of fx.bands) BY_BAND[b]?.push(fx);
+BY_BAND.tick = BY_BAND.high;
 
-export function pickEffect(type) {
+/**
+ * @param {string} type beat türü
+ * @param {{zoomPunch?:number}} [opts]
+ */
+export function pickEffect(type, opts) {
+  // Zoom punch açıksa bas/orta vuruşların bir kısmı onu kullanır
+  if (opts?.zoomPunch > 1 && type !== "high" && Math.random() < 0.4) return ZOOM_PUNCH;
   const list = BY_BAND[type]?.length ? BY_BAND[type] : EFFECTS;
   return pick(list);
 }
@@ -302,7 +327,9 @@ export function pickSceneEffect(type, strength) {
   if (strength < 0.35) return SCENE_EFFECTS[0];
   const weighted = type === "bass"
     ? ["kick", "shake", "punchOut", "rays", "invertFlash", "tilt"]
-    : type === "mid"
+    : type === "tick"
+      ? ["none", "kick"]
+      : type === "mid"
       ? ["tilt", "scanlines", "punchOut", "none", "shake"]
       : ["none", "scanlines", "invertFlash", "tilt"];
   const name = pick(weighted);
@@ -312,8 +339,6 @@ export function pickSceneEffect(type, strength) {
 /** Sahnenin ekranda kalma süresi (ms) */
 export function holdFor(type, cooldown, bpm) {
   const beatMs = bpm > 0 ? 60000 / bpm : 500;
-  const base = type === "high" ? beatMs * 0.55 : type === "mid" ? beatMs * 0.9 : beatMs * 1.35;
-  return clamp(Math.max(base, cooldown * 1.6), 220, 2400);
+  const base = type === "tick" ? beatMs * 0.4 : type === "high" ? beatMs * 0.55 : type === "mid" ? beatMs * 0.9 : beatMs * 1.35;
+  return clamp(Math.max(base, cooldown * 1.6), type === "tick" ? 90 : 160, 2400);
 }
-
-export { spike, rand, clamp };

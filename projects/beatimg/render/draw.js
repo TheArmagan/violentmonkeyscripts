@@ -29,18 +29,25 @@ export function drawFit(ctx, img, iw, ih, x, y, w, h, mode = "cover") {
   }
 }
 
-export function roundRectPath(ctx, x, y, w, h, r) {
-  const rr = Math.min(r, w / 2, h / 2);
-  ctx.beginPath();
-  if (ctx.roundRect) ctx.roundRect(x, y, w, h, rr);
-  else {
-    ctx.moveTo(x + rr, y);
-    ctx.arcTo(x + w, y, x + w, y + h, rr);
-    ctx.arcTo(x + w, y + h, x, y + h, rr);
-    ctx.arcTo(x, y + h, x, y, rr);
-    ctx.arcTo(x, y, x + w, y, rr);
-    ctx.closePath();
+/** Görselin (cover/contain) kırpma alanının z kat yakınlaştırılmış bir bölgesini çizer */
+export function drawCrop(ctx, img, iw, ih, x, y, w, h, mode, z, fx = 0.5, fy = 0.5) {
+  if (!iw || !ih || w <= 0 || h <= 0) return;
+  let bx = 0, by = 0, bw = iw, bh = ih;
+  if (mode === "contain") {
+    const s = Math.min(w / iw, h / ih);
+    const dw = iw * s;
+    const dh = ih * s;
+    x += (w - dw) / 2;
+    y += (h - dh) / 2;
+    w = dw;
+    h = dh;
+  } else {
+    const r = coverRect(iw, ih, w, h);
+    bx = r.sx; by = r.sy; bw = r.sw; bh = r.sh;
   }
+  const sw = bw / z;
+  const sh = bh / z;
+  ctx.drawImage(img, bx + (bw - sw) * fx, by + (bh - sh) * fy, sw, sh, x, y, w, h);
 }
 
 const CHANNELS = [
@@ -56,6 +63,7 @@ export class Painter {
     this.scratch = document.createElement("canvas");
     this.sctx = this.scratch.getContext("2d");
     this.quality = 2; // 0 = düşük, 1 = orta, 2 = yüksek
+    this._tints = [null, null, null];
   }
 
   /**
@@ -68,8 +76,10 @@ export class Painter {
    */
   paint(ctx, entry, box, st) {
     if (!entry.img) return;
-    // Her karede tam çözünürlükten ölçeklemek yerine hazır küçük kopya kullanılır
-    const src = this.cache.source(entry, box.w, box.h);
+    // Her karede tam çözünürlükten ölçeklemek yerine hazır küçük kopya kullanılır;
+    // zoom punch görselin içine daldığı için daha büyük kopya ister
+    const zoom = st.crop > 1 ? st.crop : 1;
+    const src = this.cache.source(entry, box.w * zoom, box.h * zoom);
     if (!src) return;
     const { x, y, w, h, fit } = box;
 
@@ -85,6 +95,7 @@ export class Painter {
     else if (st.roll) this._roll(ctx, src, box, st.roll);
     else if (st.pixel > 1.5 && this.quality > 0) this._pixel(ctx, src, box, st.pixel);
     else if (st.rgbSplit > 0.5 && this.quality > 1) this._rgb(ctx, entry, src, box, st.rgbSplit);
+    else if (zoom > 1.01) drawCrop(ctx, src.img, src.w, src.h, x, y, w, h, fit, zoom, st.cropX, st.cropY);
     else drawFit(ctx, src.img, src.w, src.h, x, y, w, h, fit);
 
     if (st.glow > 0.01) {
@@ -139,17 +150,24 @@ export class Painter {
 
   _rgb(ctx, entry, src, box, amount) {
     const { x, y, w, h, fit } = box;
+    // Kanal kopyaları kare bütçesiyle üretilir; üçü birden hazır değilse bu
+    // kare düz çizilir (yarım RGB split renk kaymasına yol açardı)
+    const tints = this._tints;
+    for (let i = 0; i < 3; i++) {
+      tints[i] = this.cache.tinted(entry, CHANNELS[i][0]);
+      if (!tints[i]) {
+        drawFit(ctx, src.img, src.w, src.h, x, y, w, h, fit);
+        return;
+      }
+    }
     const prev = ctx.globalCompositeOperation;
     ctx.globalCompositeOperation = "lighter";
-    let drew = false;
-    for (const [color, dir] of CHANNELS) {
-      const cv = this.cache.tinted(entry, color);
-      if (!cv) continue;
-      drew = true;
+    for (let i = 0; i < 3; i++) {
+      const cv = tints[i];
+      const dir = CHANNELS[i][1];
       drawFit(ctx, cv, cv.width, cv.height, x + dir * amount, y + dir * amount * 0.35, w, h, fit);
     }
     ctx.globalCompositeOperation = prev;
-    if (!drew) drawFit(ctx, src.img, src.w, src.h, x, y, w, h, fit);
   }
 
   _pixel(ctx, src, box, size) {

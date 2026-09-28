@@ -3,8 +3,6 @@
  * tetik butonu ve tuvalin yerleşimi tanımlıdır.
  */
 
-@import url("https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap");
-
 $bg-panel: rgb(10, 10, 18);
 $border: rgba(255, 255, 255, 0.07);
 $text: #e4e4f0;
@@ -13,7 +11,9 @@ $accent: #6c63ff;
 $hot: #ff3b6b;
 $green: #2bff9a;
 $red: #ff3b3b;
-$font: "Poppins", system-ui, -apple-system, sans-serif;
+/* Harici font yüklenmez: her sitede Google Fonts isteği atmak hem gecikme hem
+   gizlilik maliyetiydi. */
+$font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 
 /* ------------------------------------------------------------------ */
 /* Canvas sahnesi                                                      */
@@ -79,34 +79,16 @@ $font: "Poppins", system-ui, -apple-system, sans-serif;
     flex-shrink: 0 !important;
   }
 
-  &.pulse-bass {
-    animation: beatimg-pulse-bass 0.5s ease-out !important;
-  }
-  &.pulse-mid {
-    animation: beatimg-pulse-mid 0.45s ease-out !important;
-  }
-  &.pulse-high {
-    animation: beatimg-pulse-high 0.35s ease-out !important;
+  &.running {
+    border-color: rgba($hot, 0.6) !important;
+    color: #ffffff !important;
   }
 }
 
-@mixin pulse($color) {
-  from {
-    box-shadow: 0 0 0 0 rgba($color, 0.85);
-  }
-  to {
-    box-shadow: 0 0 0 22px rgba($color, 0);
-  }
-}
-
-@keyframes beatimg-pulse-bass {
-  @include pulse(#ff3b6b);
-}
-@keyframes beatimg-pulse-mid {
-  @include pulse(#ff9430);
-}
-@keyframes beatimg-pulse-high {
-  @include pulse(#7c6fff);
+/* Odak modunda imleç gizlenir (panel ve buton body dışında olduğu için etkilenmez) */
+html.beatimg-nocursor body,
+html.beatimg-nocursor body * {
+  cursor: none !important;
 }
 
 /* ------------------------------------------------------------------ */
@@ -342,13 +324,6 @@ $font: "Poppins", system-ui, -apple-system, sans-serif;
 }
 
 /* Kaydırıcılar */
-.beatimg-controls {
-  padding: 12px 16px 4px !important;
-  display: flex !important;
-  flex-direction: column !important;
-  gap: 9px !important;
-}
-
 .beatimg-control-row {
   display: flex !important;
   flex-direction: column !important;
@@ -360,21 +335,6 @@ $font: "Poppins", system-ui, -apple-system, sans-serif;
     text-transform: uppercase !important;
     letter-spacing: 0.08em !important;
     color: $muted !important;
-  }
-}
-
-.beatimg-quality-row {
-  padding: 6px 16px 2px !important;
-
-  select {
-    background: rgba(255, 255, 255, 0.06) !important;
-    color: $text !important;
-    border: 1px solid $border !important;
-    border-radius: 8px !important;
-    padding: 5px 8px !important;
-    font-size: 11px !important;
-    cursor: pointer !important;
-    outline: none !important;
   }
 }
 
@@ -529,4 +489,138 @@ $font: "Poppins", system-ui, -apple-system, sans-serif;
   font-size: 10px !important;
   color: rgba(120, 120, 160, 0.65) !important;
   text-align: center !important;
+}
+
+/* ------------------------------------------------------------------ */
+/* Preset, peak, tam ekran                                             */
+/* ------------------------------------------------------------------ */
+.beatimg-preset-row {
+  display: flex !important;
+  gap: 6px !important;
+  padding: 12px 16px 0 !important;
+
+  select {
+    flex: 1 !important;
+    min-width: 0 !important;
+  }
+}
+
+.beatimg-preset-row select,
+.beatimg-select-row select {
+  background: rgba(255, 255, 255, 0.06) !important;
+  color: $text !important;
+  border: 1px solid $border !important;
+  border-radius: 8px !important;
+  padding: 5px 8px !important;
+  font-size: 11px !important;
+  cursor: pointer !important;
+  outline: none !important;
+
+  option {
+    background: $bg-panel !important;
+    color: $text !important;
+  }
+}
+
+.beatimg-chip {
+  padding: 5px 10px !important;
+  border-radius: 8px !important;
+  border: 1px solid rgba($hot, 0.35) !important;
+  background: rgba($hot, 0.1) !important;
+  color: $hot !important;
+  font-size: 11px !important;
+  font-weight: 700 !important;
+  cursor: pointer !important;
+  white-space: nowrap !important;
+
+  &:hover {
+    background: rgba($hot, 0.22) !important;
+  }
+}
+
+.beatimg-fs-btn {
+  border-color: $border !important;
+  background: rgba(255, 255, 255, 0.05) !important;
+  color: $text !important;
+
+  &:hover {
+    background: rgba(255, 255, 255, 0.12) !important;
+  }
+}
+
+.beatimg-ramp {
+  color: $hot !important;
+  background: rgba($hot, 0.12) !important;
+
+  &.peak {
+    color: #fff !important;
+    background: $hot !important;
+  }
+}
+
+.beatimg-source-hint {
+  display: none;
+  margin: 10px 16px 0 !important;
+  padding: 8px 10px !important;
+  border-radius: 8px !important;
+  background: rgba(108, 99, 255, 0.08) !important;
+  font-size: 11px !important;
+  color: $muted !important;
+
+  b {
+    color: $text !important;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Katlanabilir bölümler                                               */
+/* ------------------------------------------------------------------ */
+.beatimg-sections {
+  padding: 8px 0 0 !important;
+}
+
+.beatimg-section {
+  border-top: 1px solid $border !important;
+
+  summary {
+    padding: 10px 16px !important;
+    font-size: 11px !important;
+    font-weight: 700 !important;
+    letter-spacing: 0.08em !important;
+    text-transform: uppercase !important;
+    color: $text !important;
+    cursor: pointer !important;
+    user-select: none !important;
+    list-style: none !important;
+    display: flex !important;
+    justify-content: space-between !important;
+
+    &::-webkit-details-marker {
+      display: none !important;
+    }
+
+    &::after {
+      content: "+" !important;
+      color: $muted !important;
+    }
+  }
+
+  &[open] summary::after {
+    content: "-" !important;
+  }
+}
+
+.beatimg-section-body {
+  padding: 0 16px 12px !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 9px !important;
+
+  .beatimg-toggles {
+    padding: 2px 0 0 !important;
+  }
+}
+
+.beatimg-select-row select {
+  width: 100% !important;
 }
