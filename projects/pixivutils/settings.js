@@ -4,9 +4,10 @@ const KEY = "pixivutils:settings:v1";
 
 export const DEFAULTS = {
   cols: 0,                // 0 = auto
-  quality: "large",       // "small" (480px) | "large" (1200px)
+  quality: "small",       // "small" (480px, hover loads 1200px) | "large" (1200px)
   bookmarkPrivate: false,
   autoOpenExtra: false,   // auto-open the grid on ranking / tag / user pages
+  beatimgBridge: true,    // send feed images to the beatimg userscript
 };
 
 function readRaw() {

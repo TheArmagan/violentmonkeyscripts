@@ -33,6 +33,7 @@
     "lodash": "^4.17.21",
     "lucide-static": "^0.555.0",
     "masonry-layout": "^4.2.2",
+    "pixi.js": "^8.23.0",
     "plsargs": "^0.1.6",
     "socket.io-client": "^4.8.1",
     "three": "^0.186.1"

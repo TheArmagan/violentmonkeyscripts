@@ -37,6 +37,13 @@ export class ImagePool {
     this._io = null;
     this._mo = null;
     this._destroyed = false;
+    /** Dışarıdan (pixivutils köprüsü) eklenen URL'ler, eklenme sırasıyla */
+    this._external = [];
+  }
+
+  /** Köprüden gelen görsel sayısı */
+  get externalCount() {
+    return this._external.length;
   }
 
   get size() {
@@ -217,11 +224,37 @@ export class ImagePool {
     return true;
   }
 
+  /**
+   * Başka bir userscript'in gönderdiği görselleri ekler (sayfada görünmeleri
+   * gerekmez — canvas tabanlı sayfalarda <img> yoktur). DOM boyut kontrolleri
+   * atlanır; kendi üst sınırı vardır, dolunca en eskiler çıkar.
+   * @param {string[]} urls
+   * @returns {number} eklenen sayısı
+   */
+  addExternal(urls) {
+    if (this._destroyed || !Array.isArray(urls)) return 0;
+    let added = 0;
+    for (const raw of urls) {
+      if (typeof raw !== "string") continue;
+      const src = absoluteUrl(raw);
+      if (!src || this.seen.has(src)) continue;
+      while (this._external.length >= POOL.maxExternal) this._drop(this._external.shift());
+      this.seen.add(src);
+      this.list.push(src);
+      this._external.push(src);
+      added++;
+    }
+    if (added) this._notify();
+    return added;
+  }
+
   /** Bozuk/erişilemeyen kaynağı havuzdan çıkarır */
   _drop(src) {
     if (!this.seen.delete(src)) return;
     const i = this.list.indexOf(src);
     if (i >= 0) this.list.splice(i, 1);
+    const j = this._external.indexOf(src);
+    if (j >= 0) this._external.splice(j, 1);
     this.onChange?.(this.list.length);
   }
 
@@ -234,6 +267,7 @@ export class ImagePool {
   clear() {
     this.seen.clear();
     this.list.length = 0;
+    this._external.length = 0;
     this._queue.length = 0;
     this._scrollQueue.length = 0;
     this._cursors._queue = 0;

@@ -127,6 +127,7 @@ export const POOL = {
   minNatural: 100, // px — gerçek çözünürlük alt sınırı
   minRendered: 80, // px — sayfada kapladığı alan alt sınırı
   maxImages: 500, // havuzdaki maksimum benzersiz URL
+  maxExternal: 2000, // başka userscript'lerden (ör. pixivutils) gelen URL üst sınırı
   scanMinGap: 4000, // ms — tarama arası minimum süre
   bgScanUntil: 60, // havuzda bu kadar görsel varsa arka plan taraması yapılmaz
   bgScanGap: 20000, // ms — arka plan taramaları arası minimum süre

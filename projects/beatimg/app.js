@@ -18,6 +18,7 @@ import { Stage } from "./render/stage.js";
 import { Panel } from "./ui/panel.js";
 
 const SLEEP_AFTER_MS = 30000; // panel kapalı + durmuşken gözlemciler bu süre sonra kapanır
+const NEED_GAP_MS = 10000; // çalışırken köprüden yeni görsel isteme aralığı
 const PEAK_MS = 8000;
 
 const STATUS_TEXT = {
@@ -49,6 +50,7 @@ export class BeatImgApp {
     this._peakUntil = 0;
     this._playBlocked = false;
     this._sleepTimer = null;
+    this._needAt = 0;
     this._offs = [];
 
     this.panel = new Panel({
@@ -84,8 +86,25 @@ export class BeatImgApp {
       on(window, "keydown", (e) => this._onKey(e), true),
       on(document, "visibilitychange", () => {
         if (!document.hidden) this.stage.wake();
+      }),
+      // Köprü: başka userscript'ler (ör. pixivutils) sayfada göstermeden görsel gönderir.
+      // detail JSON metnidir — sandbox'lar arasında nesne geçirmek güvenilir değil.
+      on(document, "beatimg:images", (e) => {
+        try {
+          const data = typeof e.detail === "string" ? JSON.parse(e.detail) : e.detail;
+          this.pool.addExternal(data?.urls);
+        } catch { }
       })
     );
+    // Önceden açılmış göndericiler listelerini yeniden yollasın
+    document.dispatchEvent(new CustomEvent("beatimg:hello"));
+  }
+
+  /** Köprüdeki göndericiden yeni görsel ister (seyrek) */
+  _requestMore(now = performance.now()) {
+    if (now - this._needAt < NEED_GAP_MS) return;
+    this._needAt = now;
+    document.dispatchEvent(new CustomEvent("beatimg:need"));
   }
 
   destroy() {
@@ -372,6 +391,7 @@ export class BeatImgApp {
   _onTick(now, dt) {
     const panel = this.panel;
     if (this.running) {
+      if (this.pool.externalCount) this._requestMore(now);
       const f = this.detector.frame;
       this.detector.wantSpectrum = panel.isOpen;
       resumeSafe(this.graph);
@@ -448,6 +468,7 @@ export class BeatImgApp {
     } else if (!this.pool.size) {
       this.panel.setStatus("active", "No images found on this page yet");
       this.pool.scan();
+      this._requestMore(now);
     }
   }
 }

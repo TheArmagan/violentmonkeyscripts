@@ -13,15 +13,14 @@ $font: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans JP", sans-serif;
 html.pu--active {
   overflow: hidden !important;
 
-  body > *:not(.pu--root):not(.pu--toasts):not(.pu--help) {
+  body > *:not(.pu--root):not(.pu--toasts) {
     display: none !important;
   }
 }
 
 .pu--root,
 .pu--fab,
-.pu--toasts,
-.pu--help {
+.pu--toasts {
   font-family: $font;
   color-scheme: dark;
   box-sizing: border-box;
@@ -137,14 +136,25 @@ html.pu--active {
 /* ----------------------------------------------------------------- toolbar */
 
 .pu--toolbar {
-  flex-shrink: 0;
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 5;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 8px 12px;
-  background: #111;
-  border-bottom: 1px solid $line;
+  padding: 10px 14px 18px;
+  background: linear-gradient(to bottom, rgba(5, 5, 5, 0.92) 0%, rgba(5, 5, 5, 0.65) 60%, rgba(5, 5, 5, 0) 100%);
+  transition:
+    transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 0.3s;
+
+  &.away {
+    transform: translateY(-100%);
+    opacity: 0;
+  }
 
   .pu-feed {
     max-width: 260px;
@@ -155,12 +165,12 @@ html.pu--active {
     color: $muted;
     white-space: nowrap;
   }
+}
 
-  .pu-help {
-    width: 30px;
-    justify-content: center;
-    padding: 0;
-  }
+.pu--root.pu--viewing .pu--toolbar {
+  transform: translateY(-100%);
+  opacity: 0;
+  pointer-events: none;
 }
 
 .pu--settings {
@@ -193,205 +203,12 @@ html.pu--active {
   }
 }
 
-/* -------------------------------------------------------------------- grid */
 
-.pu--scroller {
-  flex: 1;
-  overflow-y: auto;
-  overflow-x: hidden;
-  padding: 5px;
-}
-
-.pu--masonry-grid {
-  width: 100%;
-}
-
-.grid-sizer,
-.pu--masonry-grid .grid-item {
-  width: calc(100% / var(--pu-cols));
-}
-
-.pu--masonry-grid .grid-item {
-  padding: 5px;
-
-  .card {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    border-radius: 8px;
-    overflow: hidden;
-    background: $card;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
-    transition:
-      transform 0.18s ease,
-      box-shadow 0.18s ease;
-  }
-
-  &:hover .card {
-    transform: translateY(-2px);
-    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.6);
-  }
-
-  &.selected .card {
-    outline: 2px solid $accent;
-    outline-offset: 2px;
-  }
-
-  &.expanded .card {
-    box-shadow: 0 0 0 2px rgba($heart, 0.8);
-  }
-
-  &.loading .card {
-    opacity: 0.7;
-  }
-
-  .card-img {
-    position: relative;
-    display: block;
-    width: 100%;
-    overflow: hidden;
-    cursor: zoom-in;
-    // Skeleton shimmer until the image arrives
-    background: linear-gradient(100deg, #1b1b1b 30%, #262626 50%, #1b1b1b 70%) 0 0 / 300% 100%;
-    animation: pu-shimmer 1.3s linear infinite;
-
-    img {
-      display: block;
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-      opacity: 0;
-      transition: opacity 0.2s;
-
-      &.loaded {
-        opacity: 1;
-      }
-    }
-  }
-
-  .card-broken {
-    position: absolute;
-    inset: 0;
-    display: none;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    font-size: 12px;
-    color: $muted;
-    background: #161616;
-
-    button {
-      padding: 4px 10px;
-      border: 1px solid $line;
-      border-radius: 6px;
-      background: $raised;
-      color: $text;
-      cursor: pointer;
-    }
-  }
-
-  &.broken .card-img {
-    animation: none;
-
-    .card-broken {
-      display: flex;
-    }
-  }
-
-  .pu-expand {
-    position: absolute;
-    top: 6px;
-    right: 6px;
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 3px 8px;
-    border: none;
-    border-radius: 12px;
-    background: rgba(0, 0, 0, 0.65);
-    color: #fff;
-    font: 700 11px $font;
-    cursor: pointer;
-
-    &:hover {
-      background: $accent;
-    }
-  }
-
-  &.expanded .pu-expand {
-    background: $heart;
-  }
-
-  .card-r18 {
-    position: absolute;
-    top: 6px;
-    left: 6px;
-    padding: 2px 6px;
-    border-radius: 4px;
-    background: #ff4060;
-    color: #fff;
-    font: 700 10px $font;
-    pointer-events: none;
-  }
-
-  .grid-item-info {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 6px 8px;
-    min-height: 44px;
-  }
-
-  .grid-item-text {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-  }
-
-  .grid-item-title,
-  .grid-item-user {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    text-decoration: none;
-    line-height: 1.35;
-
-    &:hover {
-      color: $accent-text;
-    }
-  }
-
-  .grid-item-title {
-    color: $text;
-    font-size: 13px;
-    font-weight: 500;
-  }
-
-  .grid-item-user {
-    color: $muted;
-    font-size: 11px;
-  }
-
-  &.grid-item-extra .extra-page-label {
-    position: absolute;
-    top: 6px;
-    right: 6px;
-    padding: 2px 8px;
-    border-radius: 10px;
-    background: rgba(0, 0, 0, 0.65);
-    color: #fff;
-    font-size: 11px;
-    font-weight: 600;
-    pointer-events: none;
-  }
-}
-
-@keyframes pu-shimmer {
-  to {
-    background-position: -300% 0;
-  }
+.pu--hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: $muted;
 }
 
 // Heart used on cards and in the viewer
@@ -438,177 +255,320 @@ html.pu--active {
   }
 }
 
-.pu--sentinel {
+/* ------------------------------------------------------------------ canvas */
+
+.pu--canvas-host {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  touch-action: none;
+  cursor: default;
+
+  &.dragging {
+    cursor: grabbing;
+  }
+
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+}
+
+.pu--root.pu--viewing.pu--idle .pu--canvas-host {
+  cursor: none;
+}
+
+// Title / artist / heart over the hovered tile
+.pu--hover-info {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 28px 8px 8px 12px;
+  border-radius: 0 0 9px 9px;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.78), rgba(0, 0, 0, 0.35) 60%, rgba(0, 0, 0, 0));
+  pointer-events: none;
+  visibility: hidden;
+  opacity: 0;
+  will-change: transform;
+
+  .pu-heart {
+    pointer-events: auto;
+
+    svg {
+      fill: rgba(255, 255, 255, 0.85);
+    }
+
+    &.bookmarked svg,
+    &:hover svg {
+      fill: $heart;
+    }
+  }
+}
+
+.pu--hi-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  pointer-events: auto;
+
+  a {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    text-decoration: none;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+
+    &:hover {
+      text-decoration: underline;
+    }
+  }
+}
+
+.pu--hi-title {
+  color: #fff;
+  font: 600 13px $font;
+}
+
+.pu--hi-user {
+  color: rgba(255, 255, 255, 0.75);
+  font: 12px $font;
+}
+
+.pu--heart-pop {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 8;
+  pointer-events: none;
+
+  svg {
+    width: 64px;
+    height: 64px;
+    fill: $heart;
+    filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.6));
+  }
+
+  &.off svg {
+    fill: rgba(255, 255, 255, 0.85);
+  }
+}
+
+.pu--scrollbar {
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  right: 3px;
+  z-index: 4;
+  width: 10px;
+  opacity: 0;
+  transition: opacity 0.3s;
+
+  &.on,
+  &:hover {
+    opacity: 1;
+  }
+
+  &.none {
+    display: none;
+  }
+}
+
+.pu--scrollthumb {
+  width: 6px;
+  margin-left: 2px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.35);
+  cursor: grab;
+
+  &:hover,
+  &:active {
+    background: rgba(255, 255, 255, 0.6);
+  }
+}
+
+.pu--status-pill {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  z-index: 4;
   display: flex;
   align-items: center;
-  justify-content: center;
   gap: 8px;
-  min-height: 80px;
-  font-size: 13px;
-  color: $muted;
+  padding: 7px 14px;
+  border-radius: 18px;
+  background: rgba(20, 20, 20, 0.85);
+  border: 1px solid $line;
+  color: $text;
+  font-size: 12px;
+  transform: translate(-50%, 12px);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 0.25s,
+    transform 0.25s;
+
+  &.on {
+    opacity: 1;
+    transform: translate(-50%, 0);
+    pointer-events: auto;
+  }
 
   button {
-    padding: 4px 12px;
+    padding: 3px 10px;
     border: 1px solid $line;
     border-radius: 6px;
     background: $raised;
     color: $text;
     cursor: pointer;
   }
+}
+
+.pu--root.pu--viewing .pu--status-pill {
+  display: none;
 }
 
 /* ------------------------------------------------------------------ viewer */
 
-.pu--viewer {
+.pu--viewer-ui {
   position: absolute;
   inset: 0;
-  z-index: 5;
-  background: rgba(0, 0, 0, 0.96);
+  z-index: 6;
+  pointer-events: none;
+}
 
-  &[hidden] {
-    display: none;
-  }
+.pu--viewer-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px 22px;
+  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.75), rgba(0, 0, 0, 0));
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: auto;
 
-  .pu--viewer-stage {
-    position: absolute;
-    inset: 0 0 52px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    overflow: hidden;
-  }
-
-  .pu--viewer-img {
-    max-width: 100%;
-    max-height: 100%;
-    object-fit: contain;
-    user-select: none;
-  }
-
-  &.fit-width {
-    .pu--viewer-stage {
-      display: block;
-      overflow-y: auto;
-    }
-
-    .pu--viewer-img {
-      display: block;
-      width: 100%;
-      max-height: none;
-    }
-  }
-
-  .pu--viewer-spinner {
-    position: absolute;
-    top: 16px;
-    left: 50%;
-    width: 22px;
-    height: 22px;
-    margin-left: -11px;
-    display: none;
-  }
-
-  &.loading .pu--viewer-spinner {
-    display: block;
-  }
-
-  .pu--viewer-nav {
-    position: absolute;
-    top: 0;
-    bottom: 52px;
-    width: 12%;
-    min-width: 56px;
-    display: flex;
-    align-items: center;
-    padding: 0 16px;
-    border: none;
-    background: transparent;
-    color: #fff;
-    opacity: 0;
-    cursor: pointer;
-    transition: opacity 0.15s;
-
-    svg {
-      width: 36px;
-      height: 36px;
-      filter: drop-shadow(0 1px 3px #000);
-    }
-
-    &:hover {
-      opacity: 0.9;
-    }
-
-    &.prev {
-      left: 0;
-    }
-
-    &.next {
-      right: 0;
-      justify-content: flex-end;
-
-      svg {
-        transform: scaleX(-1);
-      }
-    }
-  }
-
-  .pu--viewer-bar {
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    height: 52px;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 0 12px;
-    background: #111;
-    border-top: 1px solid $line;
-  }
-
-  .pu--viewer-counter {
-    font-size: 13px;
-    font-variant-numeric: tabular-nums;
-    color: $muted;
-    white-space: pre;
-  }
-
-  .pu--viewer-meta {
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-
-    a {
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-      text-decoration: none;
-
-      &:hover {
-        color: $accent-text;
-      }
-    }
-  }
-
-  .pu--viewer-title {
-    color: $text;
-    font-size: 13px;
-    font-weight: 600;
-  }
-
-  .pu--viewer-user {
-    color: $muted;
-    font-size: 12px;
+  .pu--btn {
+    background: rgba(40, 40, 40, 0.7);
+    border-color: rgba(255, 255, 255, 0.08);
   }
 
   .pu-heart {
-    border: 1px solid $line;
-    border-radius: 6px;
-    background: $raised;
+    width: 34px;
+    justify-content: center;
+    padding: 0;
+
+    svg {
+      fill: #bbb;
+    }
   }
 }
 
-/* --------------------------------------------------------- fab, toast, help */
+.pu--viewer-counter {
+  font-size: 12px;
+  color: $muted;
+  white-space: pre;
+  font-variant-numeric: tabular-nums;
+}
+
+.pu--viewer-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+
+  a {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    text-decoration: none;
+
+    &:hover {
+      text-decoration: underline;
+    }
+  }
+}
+
+.pu--viewer-title {
+  color: #fff;
+  font: 600 14px $font;
+}
+
+.pu--viewer-user {
+  color: $accent-text;
+  font-size: 12px;
+}
+
+.pu--viewer-nav {
+  position: absolute;
+  top: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  margin-top: -24px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.45);
+  color: #fff;
+  opacity: 0;
+  transition:
+    opacity 0.2s,
+    transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  svg {
+    width: 22px;
+    height: 22px;
+  }
+
+  &.prev {
+    left: 18px;
+    transform: translateX(-8px);
+  }
+
+  &.next {
+    right: 18px;
+    transform: translateX(8px) scaleX(-1);
+
+    &.on {
+      transform: scaleX(-1);
+    }
+  }
+
+  &.on {
+    opacity: 1;
+  }
+
+  &.prev.on {
+    transform: none;
+  }
+}
+
+.pu--viewer-spinner {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 26px;
+  height: 26px;
+  margin: -13px;
+  opacity: 0;
+  transition: opacity 0.2s;
+
+  &.on {
+    opacity: 1;
+  }
+}
+
+/* --------------------------------------------------------------- fab, toast */
+
 
 .pu--fab {
   position: fixed;
@@ -682,78 +642,9 @@ html.pu--active {
   }
 }
 
-.pu--help {
-  position: fixed;
-  inset: 0;
-  z-index: 99998;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.6);
-
-  .pu--help-card {
-    width: min(520px, 92vw);
-    max-height: 86vh;
-    overflow: auto;
-    padding: 18px 22px;
-    border: 1px solid $line;
-    border-radius: 10px;
-    background: #151515;
-    color: $text;
-  }
-
-  h2 {
-    margin: 0 0 8px;
-    font-size: 16px;
-  }
-
-  h3 {
-    margin: 14px 0 6px;
-    font-size: 12px;
-    color: $muted;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-  }
-
-  dl {
-    display: grid;
-    grid-template-columns: auto 1fr;
-    gap: 6px 14px;
-    margin: 0;
-    font-size: 13px;
-  }
-
-  dt,
-  dd {
-    margin: 0;
-  }
-
-  kbd {
-    padding: 1px 6px;
-    border: 1px solid $line;
-    border-radius: 4px;
-    background: $raised;
-    font: 12px ui-monospace, Consolas, monospace;
-  }
-}
-
 /* ---------------------------------------------------------- reduced motion */
 
 @media (prefers-reduced-motion: reduce) {
-  .pu--masonry-grid .grid-item {
-    .card {
-      transition: none;
-    }
-
-    &:hover .card {
-      transform: none;
-    }
-
-    .card-img {
-      animation: none;
-    }
-  }
-
   .pu--toast {
     animation: none;
     transition: none;

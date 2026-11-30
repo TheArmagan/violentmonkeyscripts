@@ -1,16 +1,26 @@
-// Masonry feed grid: cards, infinite loading, inline expand, bookmarks
+// Canvas masonry grid: virtualised tiles, smooth wheel / drag scrolling, infinite loading.
 
-import Masonry from "masonry-layout";
-import { getPages, toggleBookmark } from "./api.js";
-import { masterUrl, thumbUrl } from "./feeds.js";
+import { Container } from "pixi.js";
+import gsap from "gsap";
+import { toggleBookmark } from "./api.js";
+import { bridge } from "./bridge.js";
+import { masterUrl } from "./feeds.js";
+import { MasonryLayout } from "./layout.js";
+import { HoverInfo, Scrollbar, heartPop } from "./overlay.js";
+import { Peek } from "./peek.js";
 import { onSettingChange, settings } from "./settings.js";
+import { stage } from "./stage.js";
+import { PRIO, Tile } from "./tile.js";
 import { createToolbar } from "./toolbar.js";
-import { ICONS, toast } from "./ui.js";
+import { toast } from "./ui.js";
 import { escapeHTML, parseHTML } from "./utils.js";
 import { Viewer } from "./viewer.js";
 
-const MAX_RATIO = 2.4; // clamp very tall thumbnails (height / width)
 const MAX_RETRIES = 3;
+const SCROLL_TAU = 75; // ms; smoothing time constant of the scroll follow
+const HOVER_MAX_SPEED = 1.4; // px/ms; faster than this the hover lift is suppressed
+const DRAG_SLOP = 6;
+const PEEK_DELAY = 380;
 
 export class Grid {
   /**
@@ -31,64 +41,100 @@ export class Grid {
     this.emptyStreak = 0;
     this.visible = false;
     this.destroyed = false;
-    this.selected = null;
-    this.sentinelVisible = true;
+
+    this.layout = new MasonryLayout();
+    this.scrollY = 0;
+    this.target = 0;
+    this.velocity = 0;
+    /** @type {Map<number, Tile>} */
+    this.tiles = new Map();
+    this._pool = [];
+    this.hoverIndex = -1;
+    this.hiddenIndex = -1;
+    this.pointer = { x: -1, y: -1, inside: false, moved: 0 };
+    this._needsCull = true;
+    this._lastDir = 0;
+    this._peekTimer = 0;
+    this._overlayKey = "";
 
     this.root = parseHTML(`
-      <div class="pu--root">
-        <div class="pu--scroller">
-          <div class="pu--masonry-grid"><div class="grid-sizer"></div></div>
-          <div class="pu--sentinel"></div>
-        </div>
+      <div class="pu--root" hidden>
+        <div class="pu--canvas-host"></div>
+        <div class="pu--status-pill"></div>
       </div>
     `);
-    this.scroller = this.root.querySelector(".pu--scroller");
-    this.container = this.root.querySelector(".pu--masonry-grid");
-    this.sentinel = this.root.querySelector(".pu--sentinel");
+    this.host = this.root.querySelector(".pu--canvas-host");
+    this.statusEl = this.root.querySelector(".pu--status-pill");
     this.toolbar = createToolbar(this);
-    this.root.prepend(this.toolbar.el);
-    this.viewer = new Viewer(this);
-    this.root.appendChild(this.viewer.el);
+    this.root.appendChild(this.toolbar.el);
+    this.hoverInfo = new HoverInfo(illust => this.bookmark(illust));
+    this.root.appendChild(this.hoverInfo.el);
+    this.scrollbar = new Scrollbar({
+      onDrag: f => {
+        this.target = f * this.maxScroll;
+        this.scrollY = this.target;
+        this._needsCull = true;
+        stage.invalidate();
+      },
+    });
+    this.root.appendChild(this.scrollbar.el);
     document.body.appendChild(this.root);
 
-    this._applyCols();
-    this.masonry = new Masonry(this.container, {
-      itemSelector: ".grid-item",
-      columnWidth: ".grid-sizer",
-      percentPosition: true,
-      transitionDuration: 0,
-      stagger: 0,
-      resize: false,
-    });
-
+    this.viewer = new Viewer(this);
+    this.peek = new Peek(this);
+    this._update = this._update.bind(this);
     this._bindEvents();
     this.updateStatus();
   }
 
+  get maxScroll() {
+    return Math.max(0, this.layout.height - stage.height);
+  }
+
   /* ------------------------------------------------------------ lifecycle */
 
-  show() {
+  async show() {
     this.visible = true;
     this.root.hidden = false;
     document.documentElement.classList.add("pu--active");
+    bridge.onNeed = () => this.loadMore({ background: true });
     if (!this.items.length && !this.loading) this.loadMore();
+    await stage.ready();
+    if (!this.visible || this.destroyed) return;
+    this._ensureScene();
+    const app = stage.app;
+    app.stage.addChild(this.gridRoot, this.peek.layer, this.viewer.layer);
+    stage.attach(this.host);
+    stage.updaters.add(this._update);
+    this.relayout(false);
   }
 
   hide() {
     this.visible = false;
-    this.viewer.close();
+    this.viewer.close(true);
+    this.peek.hide(true);
+    this._setHover(-1);
     this.root.hidden = true;
     document.documentElement.classList.remove("pu--active");
+    if (stage.app && this.gridRoot) {
+      stage.updaters.delete(this._update);
+      stage.app.stage.removeChildren();
+      stage.detach();
+    }
   }
 
   destroy() {
     this.destroyed = true;
     this.hide();
+    if (bridge.onNeed) bridge.onNeed = null;
     clearTimeout(this.retryTimer);
-    this.io.disconnect();
     this.ro.disconnect();
     this.offSettings();
-    this.masonry.destroy();
+    for (const t of this.tiles.values()) t.unbind();
+    this.tiles.clear();
+    this.gridRoot?.destroy({ children: true });
+    this.viewer.destroy();
+    this.peek.destroy();
     this.root.remove();
   }
 
@@ -100,49 +146,68 @@ export class Grid {
     this.hooks.onNavigate(url);
   }
 
+  _ensureScene() {
+    if (this.gridRoot) return;
+    this.gridRoot = new Container();
+    this.gridLayer = new Container();
+    this.gridRoot.addChild(this.gridLayer);
+    this.viewer.build();
+    this.peek.build();
+  }
+
+  /** Esc: peek, then viewer */
+  escape() {
+    if (this.peek.visible) {
+      this.peek.hide();
+      return true;
+    }
+    if (this.viewer.isOpen) {
+      this.viewer.close();
+      return true;
+    }
+    return false;
+  }
+
   /* --------------------------------------------------------------- events */
 
   _bindEvents() {
-    this.io = new IntersectionObserver(entries => {
-      this.sentinelVisible = entries[entries.length - 1].isIntersecting;
-      if (this.sentinelVisible) this.loadMore();
-    }, { root: this.scroller, rootMargin: "0px 0px 1600px 0px" });
-    this.io.observe(this.sentinel);
-
-    let raf = 0, lastWidth = 0;
+    let lastW = 0, lastH = 0;
     this.ro = new ResizeObserver(() => {
-      const w = this.scroller.clientWidth;
-      if (!w || w === lastWidth) return;
-      lastWidth = w;
-      cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(() => {
-        this._applyCols();
-        this.masonry.layout();
-      });
+      const w = this.root.clientWidth, h = this.root.clientHeight;
+      if (!w || !h || (w === lastW && h === lastH) || !stage.app) return;
+      lastW = w;
+      lastH = h;
+      stage.resize(w, h);
+      this.relayout(false);
+      this.viewer.onResize();
     });
-    this.ro.observe(this.scroller);
+    this.ro.observe(this.root);
 
     this.offSettings = onSettingChange(key => {
-      if (key === "cols") {
-        this._applyCols();
-        this.masonry.layout();
-      } else if (key === "quality") {
-        for (const img of this.container.querySelectorAll(".grid-item:not(.grid-item-extra) .card-img img")) {
-          const illust = this.byId.get(img.closest(".grid-item").dataset.id);
-          if (illust) this._setImg(img, thumbUrl(illust), illust);
-        }
-      }
+      if (key === "cols") this.relayout(true);
+      else if (key === "quality") this._rebindAll();
     });
 
-    this.container.addEventListener("click", e => this._onClick(e));
-    // Real mouse movement moves the selection (scroll-induced events have no movement)
-    this.container.addEventListener("mousemove", e => {
-      if (!e.movementX && !e.movementY) return;
-      const item = e.target.closest(".grid-item");
-      if (item) this.select(item, false);
+    const host = this.host;
+    host.addEventListener("wheel", e => this._onWheel(e), { passive: false });
+    this.root.addEventListener("pointermove", e => this._onPointerMove(e));
+    host.addEventListener("pointerleave", () => {
+      this.pointer.inside = false;
+      if (!this.viewer.isOpen) this._setHover(-1);
     });
-    this.sentinel.addEventListener("click", e => {
-      if (e.target.closest(".pu--retry-feed")) {
+    host.addEventListener("pointerdown", e => this._onPointerDown(e));
+    // Middle button: no autoscroll
+    host.addEventListener("mousedown", e => {
+      if (e.button === 1) e.preventDefault();
+    });
+    host.addEventListener("contextmenu", e => {
+      if (this.viewer.isOpen) {
+        e.preventDefault();
+        this.viewer.close();
+      }
+    });
+    this.root.addEventListener("click", e => {
+      if (e.target.closest?.(".pu--status-pill .pu--retry-feed")) {
         this.retries = 0;
         this.error = null;
         this.loadMore();
@@ -150,50 +215,345 @@ export class Grid {
     });
   }
 
-  _onClick(e) {
-    const item = e.target.closest(".grid-item");
-    if (!item) return;
+  _onWheel(e) {
+    e.preventDefault();
+    if (this.viewer.isOpen) {
+      this.viewer.onWheel(e);
+      return;
+    }
+    const unit = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? stage.height : 1;
+    this.target = Math.min(this.maxScroll, Math.max(0, this.target + e.deltaY * unit));
+    this.peek.hide();
+    this.scrollbar.flash();
+  }
 
-    if (e.target.closest(".pu-heart")) {
-      e.preventDefault();
-      this.bookmark(this.illustOf(item));
+  _onPointerMove(e) {
+    const p = this.pointer;
+    const dx = e.clientX - p.x, dy = e.clientY - p.y;
+    p.x = e.clientX;
+    p.y = e.clientY;
+    p.inside = true;
+    this.toolbar.pointerAt(p.y);
+    if (e.clientX > stage.width - 24) this.scrollbar.flash();
+    if (this.viewer.isOpen) {
+      this.viewer.onPointerMove(e);
       return;
     }
-    if (e.target.closest(".pu-expand")) {
-      e.preventDefault();
-      this.toggleExpand(item);
+    if (this._drag) return;
+    if (dx || dy) this._hoverFromPointer(Math.abs(dx) + Math.abs(dy) > 2);
+  }
+
+  _onPointerDown(e) {
+    if (this.viewer.isOpen) {
+      this.viewer.onPointerDown(e);
       return;
     }
-    if (e.target.closest(".pu-retry-img")) {
-      e.preventDefault();
-      const img = item.querySelector(".card-img img");
-      item.classList.remove("broken");
-      img.src = img.dataset.src;
+    if (e.button !== 0 && e.button !== 1) return;
+    const startX = e.clientX, startY = e.clientY, startScroll = this.target;
+    const button = e.button;
+    let dragging = false;
+    let lastY = startY, lastT = performance.now(), vel = 0;
+    capture(this.host, e.pointerId);
+
+    const move = ev => {
+      const d = Math.abs(ev.clientY - startY) + Math.abs(ev.clientX - startX);
+      if (!dragging && button === 0 && d > DRAG_SLOP) {
+        dragging = true;
+        this._drag = true;
+        this.peek.hide();
+        this._setHover(-1);
+        this.host.classList.add("dragging");
+      }
+      if (dragging) {
+        const now = performance.now();
+        const dtm = Math.max(1, now - lastT);
+        vel = vel * 0.6 + ((lastY - ev.clientY) / dtm) * 0.4;
+        lastY = ev.clientY;
+        lastT = now;
+        this.target = Math.min(this.maxScroll, Math.max(0, startScroll - (ev.clientY - startY)));
+        this.scrollY = this.target;
+        this._needsCull = true;
+      }
+    };
+    const up = ev => {
+      this.host.removeEventListener("pointermove", move);
+      this.host.removeEventListener("pointerup", up);
+      this.host.removeEventListener("pointercancel", up);
+      if (dragging) {
+        this._drag = false;
+        this.host.classList.remove("dragging");
+        // Fling: keep going in the direction of the drag
+        if (performance.now() - lastT < 80) {
+          this.target = Math.min(this.maxScroll, Math.max(0, this.target + vel * 320));
+        }
+        return;
+      }
+      if (ev.type === "pointercancel") return;
+      this._click(ev, button);
+    };
+    this.host.addEventListener("pointermove", move);
+    this.host.addEventListener("pointerup", up);
+    this.host.addEventListener("pointercancel", up);
+  }
+
+  _click(e, button) {
+    const idx = this._indexAt(e.clientX, e.clientY);
+    const illust = this.items[idx];
+    if (!illust) return;
+    if (button === 1) {
+      this.bookmark(illust, { x: e.clientX, y: e.clientY });
       return;
     }
-    // Plain left click on the image opens the viewer; modified clicks keep link behavior
-    const imgLink = e.target.closest(".card-img");
-    if (imgLink && e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
-      e.preventDefault();
-      this.openViewerFor(item);
+    if (e.ctrlKey || e.metaKey || e.shiftKey) {
+      window.open(`/en/artworks/${illust.id}`, "_blank", "noopener");
+      return;
+    }
+    this.openViewer(idx);
+  }
+
+  /* ---------------------------------------------------------------- hover */
+
+  _indexAt(x, y) {
+    return this.layout.hit(x, y + this.scrollY);
+  }
+
+  _hoverFromPointer(moved) {
+    const p = this.pointer;
+    if (!p.inside || this._drag || this.viewer.isOpen) return;
+    const fast = Math.abs(this.velocity) > HOVER_MAX_SPEED;
+    const idx = fast ? -1 : this._indexAt(p.x, p.y);
+    const changed = idx !== this.hoverIndex;
+    this._setHover(idx);
+    const tile = this.tiles.get(idx);
+    if (!tile) return;
+    if (tile.illust.pageCount > 1) {
+      const r = tile.rect;
+      tile.setScrub(Math.min(0.999, Math.max(0, (p.x - r.x) / r.w)));
+    }
+    if (changed && this.peek.visible) this.peek.hide();
+    if ((changed || moved) && !this.peek.visible) {
+      clearTimeout(this._peekTimer);
+      this._peekTimer = setTimeout(() => {
+        if (this.hoverIndex === idx && !this.viewer.isOpen && !this._drag) this.peek.show(tile);
+      }, PEEK_DELAY);
     }
   }
 
-  /* ------------------------------------------------------------- columns */
-
-  _applyCols() {
-    let cols = settings.cols;
-    if (!cols) {
-      const w = this.scroller.clientWidth || window.innerWidth;
-      cols = Math.max(2, Math.min(8, Math.round(w / 320)));
+  _setHover(idx) {
+    if (idx === this.hoverIndex) return;
+    clearTimeout(this._peekTimer);
+    this.tiles.get(this.hoverIndex)?.setHover(false);
+    this.hoverIndex = idx;
+    const tile = this.tiles.get(idx);
+    if (tile) {
+      tile.setHover(true);
+      this.hoverInfo.show(tile.illust);
+      this._overlayKey = "";
+    } else {
+      this.hoverInfo.hide();
+      this.peek.hide();
     }
-    this.root.style.setProperty("--pu-cols", String(cols));
+  }
+
+  onTileScrub(tile) {
+    if (this.peek.visible && this.peek.tile === tile) this.peek.syncPage();
+  }
+
+  /* --------------------------------------------------------------- frame */
+
+  _update(dt) {
+    const prev = this.scrollY;
+    const max = this.maxScroll;
+    if (this.target > max) this.target = max;
+    const diff = this.target - this.scrollY;
+    let active = false;
+    if (Math.abs(diff) > 0.4) {
+      this.scrollY += diff * (1 - Math.exp(-dt / SCROLL_TAU));
+      active = true;
+    } else if (diff !== 0) {
+      this.scrollY = this.target;
+      active = true;
+    }
+    const moved = this.scrollY - prev;
+    this.velocity = dt > 0 ? moved / dt : 0;
+
+    if (active || this._needsCull) {
+      this._needsCull = false;
+      this.gridLayer.y = -Math.round(this.scrollY * stage.dpr) / stage.dpr;
+      this._cull();
+      this.scrollbar.update(max ? this.scrollY / max : 0, stage.height / this.layout.height);
+      if (moved > 2) this.toolbar.autoHide(this.scrollY, 1);
+      else if (moved < -2) this.toolbar.autoHide(this.scrollY, -1);
+      if (moved && Math.abs(this.velocity) <= HOVER_MAX_SPEED) this._hoverFromPointer(false);
+      else if (Math.abs(this.velocity) > HOVER_MAX_SPEED) this._setHover(-1);
+      if (this._nearBottom()) this.loadMore();
+      active = true;
+    } else if (this.hoverIndex >= 0 && Math.abs(this.velocity) === 0 && this.pointer.inside && !this.viewer.isOpen) {
+      // Scrolling just settled: give the hover back to whatever is under the pointer
+      if (this._indexAt(this.pointer.x, this.pointer.y) !== this.hoverIndex) this._hoverFromPointer(false);
+    }
+    this._placeOverlay();
+    return active;
+  }
+
+  _placeOverlay() {
+    const tile = this.tiles.get(this.hoverIndex);
+    if (!tile || !this.hoverInfo.shown) return;
+    const r = this.tileScreenRect(this.hoverIndex);
+    const key = `${r.x | 0},${r.y | 0},${r.w | 0},${r.h | 0}`;
+    if (key === this._overlayKey) return;
+    this._overlayKey = key;
+    this.hoverInfo.place(r.x, r.y, r.w, r.h);
+  }
+
+  _cull() {
+    const H = stage.height;
+    const top = this.scrollY - H * 0.75, bottom = this.scrollY + H * 1.75;
+    const viewTop = this.scrollY, viewBottom = this.scrollY + H;
+    const fast = Math.abs(this.velocity) > 3;
+    const wanted = new Set();
+    this.layout.forRange(top, bottom, i => wanted.add(i));
+
+    for (const [i, tile] of this.tiles) {
+      if (wanted.has(i) || i === this.hiddenIndex) continue;
+      if (i === this.hoverIndex) this._setHover(-1);
+      tile.unbind();
+      this._pool.push(tile);
+      this.tiles.delete(i);
+    }
+    for (const i of wanted) {
+      const r = this.layout.rects[i];
+      const inView = r.y + r.h > viewTop && r.y < viewBottom;
+      const prio = inView ? PRIO.visible : fast ? PRIO.far : PRIO.near;
+      let tile = this.tiles.get(i);
+      if (tile) {
+        tile.setPriority(prio);
+        continue;
+      }
+      tile = this._pool.pop() || new Tile(this);
+      if (!tile.view.parent) this.gridLayer.addChild(tile.view);
+      tile.bind(i, this.items[i], r, prio);
+      if (i === this.hiddenIndex) tile.view.visible = false;
+      this.tiles.set(i, tile);
+    }
+    // Keep the hovered tile drawn on top of newly bound ones
+    const hovered = this.tiles.get(this.hoverIndex);
+    if (hovered) this.gridLayer.addChild(hovered.view);
+  }
+
+  _rebindAll() {
+    for (const [i, t] of this.tiles) {
+      t.unbind();
+      this._pool.push(t);
+      this.tiles.delete(i);
+    }
+    this.hoverIndex = -1;
+    this._needsCull = true;
+  }
+
+  /* -------------------------------------------------------------- layout */
+
+  _cols() {
+    if (settings.cols) return settings.cols;
+    const w = stage.width || window.innerWidth;
+    return Math.max(2, Math.min(8, Math.round(w / 320)));
+  }
+
+  relayout(animate) {
+    if (!this.gridRoot) return;
+    const W = stage.width;
+    // Keep the work at the top of the view in place across the change
+    let anchor = -1, anchorOffset = 0;
+    this.layout.forRange(this.scrollY, this.scrollY + 1, i => {
+      if (anchor < 0 || i < anchor) anchor = i;
+    });
+    if (anchor >= 0) anchorOffset = (this.layout.rects[anchor].y - this.scrollY) / this.layout.rects[anchor].h;
+
+    const old = new Map();
+    for (const [i, t] of this.tiles) old.set(i, { ...t.rect });
+    if (!this.layout.configure(W, this._cols())) {
+      this._needsCull = true;
+      return;
+    }
+    if (anchor >= 0) {
+      const r = this.layout.rects[anchor];
+      this.scrollY = this.target = Math.min(this.maxScroll, Math.max(0, r.y - anchorOffset * r.h));
+    }
+    this.gridLayer.y = -this.scrollY;
+    this._setHover(-1);
+    this._cull();
+
+    const H = stage.height;
+    for (const [i, tile] of this.tiles) {
+      const to = this.layout.rects[i];
+      const from = old.get(i);
+      gsap.killTweensOf(tile.rect);
+      if (!animate || !from) {
+        tile.setRect(to);
+        if (animate) {
+          tile.view.alpha = 0;
+          stage.to(tile.view, { alpha: 1, duration: 0.4, delay: 0.15 });
+        }
+        continue;
+      }
+      const proxy = { ...from };
+      const dist = Math.abs(to.y - this.scrollY - H / 2) / H;
+      tile.setRect(from);
+      stage.to(proxy, {
+        x: to.x, y: to.y, w: to.w, h: to.h,
+        duration: 0.55, ease: "expo.inOut", delay: Math.min(0.15, dist * 0.08),
+        onUpdate: () => tile.index === i && tile.setRect(proxy),
+        onComplete: () => tile.index === i && tile.setRect(to),
+      });
+    }
+    this._needsCull = true;
+    stage.invalidate();
+  }
+
+  /** Screen rect of an item, including the hover lift and the grid's depth scale */
+  tileScreenRect(i) {
+    const r = this.tiles.get(i)?.rect || this.layout.rects[i];
+    if (!r) return null;
+    const tile = this.tiles.get(i);
+    const s = tile ? tile.view.scale.x : 1;
+    const g = this.gridRoot;
+    const gs = g ? g.scale.x : 1;
+    const cx = stage.width / 2, cy = stage.height / 2;
+    const w = r.w * s, h = r.h * s;
+    const x = r.x + r.w / 2 - w / 2;
+    const y = r.y + r.h / 2 - h / 2 - this.scrollY;
+    return { x: cx + (x - cx) * gs, y: cy + (y - cy) * gs, w: w * gs, h: h * gs };
+  }
+
+  /** Scrolls instantly so item i sits in view (used behind the viewer) */
+  ensureVisible(i) {
+    const r = this.layout.rects[i];
+    if (!r) return;
+    const H = stage.height;
+    if (r.y >= this.scrollY + 60 && r.y + r.h <= this.scrollY + H) return;
+    this.scrollY = this.target = Math.min(this.maxScroll, Math.max(0, r.y + r.h / 2 - H / 2));
+    this.gridLayer.y = -this.scrollY;
+    this._cull();
+    stage.invalidate();
+  }
+
+  setHidden(i) {
+    const prev = this.tiles.get(this.hiddenIndex);
+    if (prev) prev.view.visible = true;
+    this.hiddenIndex = i;
+    const t = this.tiles.get(i);
+    if (t) t.view.visible = false;
+    stage.invalidate();
+  }
+
+  _nearBottom() {
+    return this.layout.height - (this.target + stage.height) < stage.height * 1.5;
   }
 
   /* ------------------------------------------------------------- loading */
 
-  async loadMore() {
-    if (this.loading || this.done || this.destroyed || !this.visible) return;
+  async loadMore({ background = false } = {}) {
+    if (this.loading || this.done || this.destroyed || (!this.visible && !background)) return;
     clearTimeout(this.retryTimer);
     this.loading = true;
     this.error = null;
@@ -217,7 +577,7 @@ export class Grid {
       console.error("[pixivutils] feed load failed", e);
       this.error = e;
       if (++this.retries <= MAX_RETRIES) {
-        this.retryTimer = setTimeout(() => this.loadMore(), 1000 * 2 ** this.retries);
+        this.retryTimer = setTimeout(() => this.loadMore({ background }), 1000 * 2 ** this.retries);
       } else {
         toast(`Could not load more works: ${e.message}`, "error");
       }
@@ -225,154 +585,49 @@ export class Grid {
       this.loading = false;
       if (!this.destroyed) {
         this.updateStatus();
-        // The observer only fires on changes; keep loading while the sentinel is still near the view
-        if (!this.error && !this.done && this.sentinelVisible) requestAnimationFrame(() => this.loadMore());
+        if (!this.error && !this.done && this.visible && this.gridRoot && this._nearBottom()) {
+          requestAnimationFrame(() => this.loadMore());
+        }
       }
     }
   }
 
   appendBatch(list) {
-    const frag = document.createDocumentFragment();
-    const els = [];
     for (const illust of list) {
       this.items.push(illust);
       this.byId.set(illust.id, illust);
-      const el = this._createCard(illust);
-      els.push(el);
-      frag.appendChild(el);
+      this.layout.append(illust.height / illust.width);
     }
-    this.container.appendChild(frag);
-    this.masonry.appended(els);
+    bridge.add(list.map(masterUrl));
+    this.viewer.onItemsAdded();
+    this._needsCull = true;
+    stage.invalidate();
     this.toolbar.update();
   }
 
   updateStatus() {
-    let html;
-    if (this.loading) html = `<span class="pu--spinner"></span> Loading...`;
+    let html = "";
+    if (this.loading) html = `<span class="pu--spinner"></span> Loading`;
     else if (this.error) {
       html = this.retries <= MAX_RETRIES
         ? `Could not load: ${escapeHTML(this.error.message)}. Retrying...`
         : `Could not load: ${escapeHTML(this.error.message)} <button type="button" class="pu--retry-feed">Retry</button>`;
-    } else if (this.done) html = this.items.length ? `End of feed (${this.items.length} works)` : "Nothing here.";
-    else html = "";
-    this.sentinel.innerHTML = html;
+    } else if (this.done && !this.items.length) html = "Nothing here.";
+    this.statusEl.innerHTML = html;
+    this.statusEl.classList.toggle("on", !!html);
     this.toolbar.update();
-  }
-
-  /* --------------------------------------------------------------- cards */
-
-  _createCard(illust) {
-    const multi = illust.pageCount > 1;
-    const ratio = Math.min(MAX_RATIO, illust.height / illust.width || 1);
-    const href = `/en/artworks/${illust.id}`;
-    const el = parseHTML(`
-      <div class="grid-item" data-id="${illust.id}">
-        <div class="card">
-          <a class="card-img" href="${href}" target="_blank" rel="noopener" style="aspect-ratio: 1 / ${ratio.toFixed(4)}">
-            <img alt="" loading="lazy" decoding="async">
-            <span class="card-broken">Image failed <button type="button" class="pu-retry-img">Retry</button></span>
-          </a>
-          ${multi ? `<button type="button" class="pu-expand" title="Expand pages inline (E)">${ICONS.pages}<span>${illust.pageCount}</span></button>` : ""}
-          ${illust.r18 ? `<span class="card-r18">R-18</span>` : ""}
-          <div class="grid-item-info">
-            <button type="button" class="pu-heart${illust.bookmarked ? " bookmarked" : ""}" data-id="${illust.id}"
-              title="Bookmark (B)" aria-label="Bookmark" aria-pressed="${illust.bookmarked}">${ICONS.heart}</button>
-            <div class="grid-item-text">
-              <a class="grid-item-title" href="${href}" target="_blank" rel="noopener">${escapeHTML(illust.title)}</a>
-              <a class="grid-item-user" href="/en/users/${illust.userId}/artworks" target="_blank" rel="noopener">${escapeHTML(illust.userName)}</a>
-            </div>
-          </div>
-        </div>
-      </div>
-    `);
-    this._setImg(el.querySelector("img"), thumbUrl(illust), illust);
-    return el;
-  }
-
-  _setImg(img, src, illust) {
-    const item = img.closest(".grid-item");
-    item?.classList.remove("broken");
-    img.classList.remove("loaded");
-    img.dataset.src = src;
-    img.onload = () => img.classList.add("loaded");
-    img.onerror = () => {
-      // Size-prefixed thumbnails can be missing; fall back to the plain master image once
-      const fallback = illust && masterUrl(illust);
-      if (fallback && img.dataset.src !== fallback) {
-        img.dataset.src = fallback;
-        img.src = fallback;
-      } else {
-        img.closest(".grid-item")?.classList.add("broken");
-      }
-    };
-    img.src = src;
-  }
-
-  illustOf(el) {
-    return this.byId.get(el?.dataset.parentId || el?.dataset.id);
-  }
-
-  cardFor(illust) {
-    return this.container.querySelector(`.grid-item[data-id="${illust.id}"]`);
-  }
-
-  /* -------------------------------------------------------------- expand */
-
-  async toggleExpand(item) {
-    if (item.classList.contains("grid-item-extra")) item = this.cardFor(this.illustOf(item));
-    const illust = this.illustOf(item);
-    if (!illust || illust.pageCount < 2 || item.classList.contains("loading")) return;
-
-    if (item.classList.contains("expanded")) {
-      const extras = [...this.container.querySelectorAll(`.grid-item-extra[data-parent-id="${illust.id}"]`)];
-      if (extras.includes(this.selected)) this.select(item);
-      this.masonry.remove(extras);
-      item.classList.remove("expanded");
-      this.masonry.layout();
-      return;
-    }
-
-    item.classList.add("expanded", "loading");
-    try {
-      const pages = await getPages(illust.id);
-      if (this.destroyed || !item.isConnected) return;
-      const frag = document.createDocumentFragment();
-      for (let i = 1; i < pages.length; i++) {
-        const pg = pages[i];
-        const ratio = Math.min(MAX_RATIO * 1.5, pg.height / pg.width || 1);
-        const el = parseHTML(`
-          <div class="grid-item grid-item-extra" data-parent-id="${illust.id}" data-page="${i}">
-            <div class="card">
-              <a class="card-img" href="/en/artworks/${illust.id}#${i + 1}" target="_blank" rel="noopener" style="aspect-ratio: 1 / ${ratio.toFixed(4)}">
-                <img alt="" loading="lazy" decoding="async">
-                <span class="card-broken">Image failed <button type="button" class="pu-retry-img">Retry</button></span>
-              </a>
-              <span class="extra-page-label">${i + 1} / ${pages.length}</span>
-            </div>
-          </div>
-        `);
-        this._setImg(el.querySelector("img"), pg.regular, null);
-        frag.appendChild(el);
-      }
-      item.after(frag);
-      // Items were inserted mid-grid, so Masonry has to re-read the order once
-      this.masonry.reloadItems();
-      this.masonry.layout();
-    } catch (e) {
-      item.classList.remove("expanded");
-      toast(`Could not load pages: ${e.message}`, "error");
-    } finally {
-      item.classList.remove("loading");
-    }
   }
 
   /* ------------------------------------------------------------ bookmark */
 
-  async bookmark(illust) {
+  async bookmark(illust, at) {
     if (!illust || illust._busy) return;
     illust._busy = true;
     const before = illust.bookmarked;
-    this._renderHearts(illust, !before, true);
+    illust.bookmarked = !before;
+    this._renderHearts(illust);
+    if (at) heartPop(this.root, at.x, at.y, !before);
+    illust.bookmarked = before;
     try {
       await toggleBookmark(illust);
     } catch (e) {
@@ -380,39 +635,28 @@ export class Grid {
       toast(`Bookmark failed: ${e.message}`, "error");
     } finally {
       illust._busy = false;
-      this._renderHearts(illust, illust.bookmarked, false);
+      this._renderHearts(illust);
     }
   }
 
-  _renderHearts(illust, on, busy) {
-    const hearts = this.root.querySelectorAll(`.pu-heart[data-id="${illust.id}"]`);
-    for (const h of hearts) {
-      h.classList.toggle("bookmarked", on);
-      h.classList.toggle("busy", busy);
-      h.setAttribute("aria-pressed", String(on));
-    }
+  _renderHearts(illust) {
+    for (const t of this.tiles.values()) if (t.illust === illust) t.setBookmarked(illust.bookmarked);
+    if (this.hoverInfo.illust === illust) this.hoverInfo.sync();
+    this.viewer.syncHeart(illust);
   }
 
-  /* ----------------------------------------------------------- selection */
+  /* -------------------------------------------------------------- viewer */
 
-  select(el, scroll = true) {
-    if (this.selected === el) return;
-    this.selected?.classList.remove("selected");
-    this.selected = el;
-    if (!el) return;
-    el.classList.add("selected");
-    if (scroll) el.scrollIntoView({ block: "nearest" });
-  }
-
-  /** Card the keyboard acts on */
-  current() {
-    return this.selected?.isConnected ? this.selected : null;
-  }
-
-  openViewerFor(item) {
-    const illust = this.illustOf(item);
-    if (!illust) return;
-    this.select(item, false);
-    this.viewer.open(this.items.indexOf(illust), Number(item.dataset.page || 0));
+  openViewer(i) {
+    if (!this.items[i]) return;
+    this.peek.hide(true);
+    this._setHover(-1);
+    clearTimeout(this._peekTimer);
+    this.viewer.open(i);
   }
 }
+
+function capture(el, id) {
+  try { el.setPointerCapture(id); } catch { }
+}
+

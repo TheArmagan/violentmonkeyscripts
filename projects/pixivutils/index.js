@@ -1,9 +1,10 @@
-// pixivutils: masonry grid feeds over pixiv, following pixiv's SPA navigation
+// pixivutils: canvas (PixiJS) masonry feeds over pixiv, following pixiv's SPA navigation
 
 import { matchRoute } from "./feeds.js";
 import { Grid } from "./grid.js";
-import { installKeys } from "./keys.js";
+import { loader } from "./loader.js";
 import { settings } from "./settings.js";
+import { stage } from "./stage.js";
 import { ICONS } from "./ui.js";
 import { parseHTML } from "./utils.js";
 import "./styles.scss";
@@ -92,13 +93,33 @@ function hookHistory() {
   setInterval(sync, 800);
 }
 
+function isTyping(el) {
+  return !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
+}
+
+// Mouse first: the only keys are G (grid / pixiv) and Esc (close peek / viewer)
+function installKeys() {
+  document.addEventListener("keydown", e => {
+    if (e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target)) return;
+    let handled = false;
+    if ((e.key === "g" || e.key === "G") && matchRoute()) {
+      toggleGrid();
+      handled = true;
+    } else if (e.key === "Escape" && grid?.visible) {
+      handled = grid.escape();
+    }
+    if (handled) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }, true);
+}
+
 function main() {
+  // Handle for poking at it from the devtools console
+  pageWindow.__pixivutils = { loader, stage, get grid() { return grid; } };
   hookHistory();
-  installKeys({
-    getGrid: () => grid,
-    canToggle: () => !!matchRoute(),
-    toggleGrid,
-  });
+  installKeys();
   sync();
 }
 

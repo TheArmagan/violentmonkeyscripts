@@ -1,4 +1,4 @@
-// Shared UI bits: icons, toasts, help overlay
+// Shared UI bits: icons, toasts
 
 import { parseHTML } from "./utils.js";
 
@@ -28,56 +28,4 @@ export function toast(message, type = "info", ms = 3200) {
     el.classList.add("out");
     setTimeout(() => el.remove(), 250);
   }, ms);
-}
-
-/* ------------------------------------------------------------------ help */
-
-const SHORTCUTS = [
-  ["Grid", [
-    ["Arrows", "Move selection"],
-    ["J / K", "Next / previous work"],
-    ["Enter / Space", "Open viewer"],
-    ["B", "Bookmark"],
-    ["E", "Expand pages inline"],
-    ["O", "Open on pixiv"],
-    ["G", "Toggle grid / pixiv"],
-    ["?", "This help"],
-  ]],
-  ["Viewer", [
-    ["Left / Right, A / D, wheel", "Previous / next page"],
-    ["Up / Down, W / S", "Previous / next work"],
-    ["Home / End", "First / last page"],
-    ["B", "Bookmark"],
-    ["O", "Toggle original quality"],
-    ["F", "Toggle fit width"],
-    ["P", "Open on pixiv"],
-    ["Esc", "Close"],
-  ]],
-];
-
-let helpEl = null;
-
-export function toggleHelp(force) {
-  const show = force ?? !(helpEl && helpEl.isConnected);
-  if (!show) {
-    helpEl?.remove();
-    return;
-  }
-  helpEl = parseHTML(`
-    <div class="pu--help" role="dialog" aria-label="Keyboard shortcuts">
-      <div class="pu--help-card">
-        <h2>Keyboard shortcuts</h2>
-        ${SHORTCUTS.map(([title, rows]) => `
-          <h3>${title}</h3>
-          <dl>${rows.map(([k, v]) => `<dt><kbd>${k}</kbd></dt><dd>${v}</dd>`).join("")}</dl>
-        `).join("")}
-      </div>
-    </div>
-  `);
-  helpEl.addEventListener("click", () => toggleHelp(false));
-  document.body.appendChild(helpEl);
-}
-
-export function isHelpOpen() {
-  return !!helpEl?.isConnected;
 }
